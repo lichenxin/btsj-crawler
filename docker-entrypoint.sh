@@ -21,4 +21,4 @@ exec /app/btsj-crawler httpd \
   --db "$DB" \
   --out "$OUT" \
   --torrent-dir "$OUT/torrents" \
-  --addr "0.0.0.0:${PORT:-8080}"
+  --addr "0.0.0.0:${PORT:-80}"

@@ -18,5 +18,5 @@ COPY --from=builder /out/btsj-crawler /app/btsj-crawler
 COPY data.db /app/data.db
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh && mkdir -p /app/output /tmp && chmod 1777 /tmp
-EXPOSE 8080
+EXPOSE 80
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
