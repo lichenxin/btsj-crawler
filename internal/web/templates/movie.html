@@ -1,0 +1,119 @@
+{{define "title"}}{{.Movie.Title}} - BT 种子采集库{{end}}
+
+{{define "content"}}
+<div class="breadcrumb">
+  <a href="/">← 返回最新列表</a>
+</div>
+
+<section class="detail-hero">
+  <div class="detail-poster">
+    {{if .Movie.PosterURL}}
+    <img src="{{.Movie.PosterURL}}" alt="{{.Movie.Title}}" data-fallback-title="{{.Movie.Title}}" />
+    {{else}}
+    <div class="poster-placeholder">{{.Movie.Title}}</div>
+    {{end}}
+  </div>
+  <div>
+    <h1 class="detail-title">{{.Movie.Title}}</h1>
+    <div class="detail-badges">
+      {{if .Movie.Category}}<span class="pill pill-blue">{{.Movie.Category}}</span>{{end}}
+      {{if .Movie.DoubanRating}}<span class="pill" style="color: var(--gold);">豆瓣 {{.Movie.DoubanRating}}</span>{{end}}
+      {{if .Movie.PublishDate}}<span class="pill">发布：{{.Movie.PublishDate}}</span>{{end}}
+      {{if .CurrentHash}}<span class="pill">Hash：{{.CurrentHash}}</span>{{end}}
+      <span class="pill">采集时间：{{formatTime .Movie.CrawledAt}}</span>
+    </div>
+
+    <div class="info-grid">
+      {{if .Movie.Directors}}<div class="info-row"><strong>导演：</strong>{{join .Movie.Directors " / "}}</div>{{end}}
+      {{if .Movie.Writers}}<div class="info-row"><strong>编剧：</strong>{{join .Movie.Writers " / "}}</div>{{end}}
+      {{if .Movie.Stars}}<div class="info-row"><strong>主演：</strong>{{join .Movie.Stars " / "}}</div>{{end}}
+      {{if .Movie.Genres}}<div class="info-row"><strong>类型：</strong>{{join .Movie.Genres " / "}}</div>{{end}}
+      {{if .Movie.Regions}}<div class="info-row"><strong>地区：</strong>{{join .Movie.Regions " / "}}</div>{{end}}
+      {{if .Movie.Languages}}<div class="info-row"><strong>语言：</strong>{{join .Movie.Languages " / "}}</div>{{end}}
+      {{if .Movie.ReleaseDate}}<div class="info-row"><strong>上映/首播：</strong>{{.Movie.ReleaseDate}}</div>{{end}}
+      {{if .Movie.Runtime}}<div class="info-row"><strong>片长：</strong>{{.Movie.Runtime}}</div>{{end}}
+      {{if .Movie.Season}}<div class="info-row"><strong>季数：</strong>{{.Movie.Season}}</div>{{end}}
+      {{if .Movie.Episodes}}<div class="info-row"><strong>集数：</strong>{{.Movie.Episodes}}</div>{{end}}
+      {{if .Movie.IMDbID}}<div class="info-row"><strong>IMDb：</strong>{{.Movie.IMDbID}}</div>{{end}}
+      {{if .Movie.Aliases}}<div class="info-row"><strong>又名：</strong>{{join .Movie.Aliases " / "}}</div>{{end}}
+      {{if .Movie.Source}}<div class="info-row"><strong>来源：</strong>{{.Movie.Source}}</div>{{end}}
+    </div>
+  </div>
+</section>
+
+<section class="section-card">
+  <h2>种子与磁力下载（{{len .Movie.Torrents}}）</h2>
+  {{if .Movie.Torrents}}
+  <div class="torrent-table-wrap">
+    <table class="torrent-table">
+      <thead>
+        <tr>
+          <th>标签</th>
+          <th>文件名 / 规格</th>
+          <th>InfoHash / 状态</th>
+          <th>下载操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Movie.Torrents}}
+        <tr>
+          <td>
+            {{if .Tag}}<span class="pill pill-blue">{{.Tag}}</span>{{else}}<span class="pill">资源</span>{{end}}
+          </td>
+          <td>
+            <div class="torrent-name">{{.Name}}</div>
+            {{if .Trackers}}
+            <details style="margin-top: 4px; font-size: 0.78rem; color: var(--text-muted);">
+              <summary style="cursor: pointer;">Tracker 列表 ({{len .Trackers}})</summary>
+              <div style="margin-top: 4px; word-break: break-all;">
+                {{range .Trackers}}<div>{{.}}</div>{{end}}
+              </div>
+            </details>
+            {{end}}
+          </td>
+          <td>
+            {{if .InfoHash}}<div class="hash-code">{{.InfoHash}}</div>{{end}}
+            <div class="tag-row" style="margin-top: 4px;">
+              {{if .TorrentFile}}<span class="pill pill-ok">已存本地 .torrent</span>{{end}}
+              {{if .Error}}<span class="pill pill-err" title="{{.Error}}">磁力异常</span>{{end}}
+              {{if .DownloadErr}}<span class="pill pill-err" title="{{.DownloadErr}}">种子抓取超时</span>{{end}}
+            </div>
+          </td>
+          <td>
+            <div class="action-group">
+              {{if or .TorrentFile .Magnet .InfoHash}}
+              <a class="btn btn-primary btn-sm" href="/download/{{.ID}}">下载种子</a>
+              {{end}}
+              {{if safeMagnet .Magnet}}
+              <button class="btn btn-success btn-sm" type="button" data-copy="{{.Magnet}}">复制磁力</button>
+              {{end}}
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p style="color: var(--text-muted); margin: 0;">该条目暂未抓取到可用种子或磁力链接。</p>
+  {{end}}
+</section>
+
+{{if .Movie.Synopsis}}
+<section class="section-card">
+  <h2>剧情简介</h2>
+  <p class="synopsis">{{.Movie.Synopsis}}</p>
+</section>
+{{end}}
+
+{{if .Movie.Screenshots}}
+<section class="section-card">
+  <h2>剧情截图</h2>
+  <div class="shots-grid">
+    {{range .Movie.Screenshots}}
+    <img src="{{.}}" alt="{{$.Movie.Title}} 截图" loading="lazy" />
+    {{end}}
+  </div>
+</section>
+{{end}}
+{{end}}

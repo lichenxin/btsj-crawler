@@ -1,0 +1,17 @@
+{{define "title"}}{{.Status}} - {{.Title}} - BT 种子采集库{{end}}
+
+{{define "content"}}
+<div class="empty-box">
+  <h2 style="margin-top: 0; color: var(--text);">{{.Status}} · {{.Title}}</h2>
+  <p>{{.Message}}</p>
+  {{if .Magnet}}
+  <div class="action-group" style="justify-content: center; margin: 16px 0;">
+    <button class="btn btn-success" type="button" data-copy="{{.Magnet}}">复制磁力链接</button>
+  </div>
+  {{end}}
+  <p style="margin-top: 18px;">
+    {{if .BackURL}}<a class="btn btn-primary" href="{{.BackURL}}">返回上一页</a>{{end}}
+    <a class="btn btn-secondary" href="/">返回首页</a>
+  </p>
+</div>
+{{end}}

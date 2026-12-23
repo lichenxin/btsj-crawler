@@ -1,0 +1,14 @@
+# 编译产物
+/btsj-crawler
+
+# 数据库与采集输出
+*.db
+*.db-wal
+*.db-shm
+*.db.zip
+/output/
+
+# 系统与编辑器文件
+.DS_Store
+.idea/
+*.log

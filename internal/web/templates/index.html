@@ -1,0 +1,129 @@
+{{define "title"}}{{if .Query.Keyword}}搜索：{{.Query.Keyword}} - {{end}}BT 种子采集库{{end}}
+
+{{define "content"}}
+<section class="filter-panel" aria-label="资源筛选">
+  <div class="filter-row">
+    <span class="filter-label">类型：</span>
+    <div class="filter-chips">
+      <a class="filter-chip {{if eq .Query.Category ""}}active{{end}}" href="{{withCategory .Query ""}}">不限</a>
+      {{range .Filters.Categories}}
+      <a class="filter-chip {{if eq $.Query.Category .}}active{{end}}" href="{{withCategory $.Query .}}">{{.}}</a>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="filter-row">
+    <span class="filter-label">地区：</span>
+    <div class="filter-chips">
+      <a class="filter-chip {{if eq .Query.Region ""}}active{{end}}" href="{{withRegion .Query ""}}">不限</a>
+      {{range .Filters.Regions}}
+      <a class="filter-chip {{if eq $.Query.Region .}}active{{end}}" href="{{withRegion $.Query .}}">{{.}}</a>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="filter-row">
+    <span class="filter-label">时间：</span>
+    <div class="filter-chips">
+      <a class="filter-chip {{if eq .Query.Year 0}}active{{end}}" href="{{withYear .Query 0}}">不限</a>
+      {{range .Filters.Years}}
+      <a class="filter-chip {{if eq $.Query.Year .}}active{{end}}" href="{{withYear $.Query .}}">{{.}}年</a>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="filter-row">
+    <span class="filter-label">评分：</span>
+    <div class="filter-chips">
+      <a class="filter-chip {{if eq .Query.MinRating 0.0}}active{{end}}" href="{{withRating .Query 0}}">不限</a>
+      {{range .Filters.Ratings}}
+      <a class="filter-chip {{if eq $.Query.MinRating .Value}}active{{end}}" href="{{withRating $.Query .Value}}">{{.Label}}</a>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="filter-row">
+    <span class="filter-label">排序：</span>
+    <div class="filter-chips">
+      {{range .Filters.Sorts}}
+      <a class="filter-chip {{if eq $.Query.Sort .Value}}active{{end}}" href="{{withSort $.Query .Value}}">{{.Label}}</a>
+      {{end}}
+      {{if hasActiveFilter .Query}}
+      <a class="filter-chip filter-clear" href="{{if .Query.Keyword}}/?q={{.Query.Keyword}}{{else}}/{{end}}">清除筛选</a>
+      {{end}}
+    </div>
+  </div>
+</section>
+
+<div class="stats-bar">
+  <div class="stats-pills">
+    <span>全库影片：<strong>{{.Stats.Movies}}</strong></span>
+    <span>种子记录：<strong>{{.Stats.Torrents}}</strong></span>
+    <span>已解析磁力：<strong>{{.Stats.WithMagnet}}</strong></span>
+    <span>已存本地种子：<strong>{{.Stats.WithFile}}</strong></span>
+  </div>
+  <div>
+    {{if hasAnyQuery .Query}}
+      当前筛选命中 <strong>{{.Total}}</strong> 条结果 · 第 {{.Query.Page}} / {{.TotalPages}} 页
+    {{else}}
+      共 <strong>{{.Total}}</strong> 条 · 第 {{.Query.Page}} / {{.TotalPages}} 页
+    {{end}}
+  </div>
+</div>
+
+{{if .Items}}
+<div class="movie-grid">
+  {{range .Items}}
+  <a class="movie-card" href="/movie/{{.PrimaryHash}}">
+    <div class="poster-wrap">
+      {{if .PosterURL}}
+      <img src="{{.PosterURL}}" alt="{{.Title}}" loading="lazy" data-fallback-title="{{.Title}}" />
+      {{else}}
+      <div class="poster-placeholder">{{.Title}}</div>
+      {{end}}
+      {{if .Category}}<span class="cat-badge">{{.Category}}</span>{{end}}
+      {{if .DoubanRating}}<span class="rating-badge">豆 {{.DoubanRating}}</span>{{end}}
+    </div>
+    <div class="card-body">
+      <h3 class="card-title" title="{{.Title}}">{{.Title}}</h3>
+      <div class="tag-row">
+        <span class="pill">{{.TorrentCount}} 个资源</span>
+        {{if .HasTorrentFile}}<span class="pill pill-ok">已存种子</span>{{end}}
+        {{if .HasMagnet}}<span class="pill pill-blue">磁力</span>{{end}}
+      </div>
+      <div class="card-meta">
+        <span>{{if .PublishDate}}发布 {{.PublishDate}}{{else}}ID #{{.ID}}{{end}}</span>
+        <span>{{shortTime .CrawledAt}}</span>
+      </div>
+    </div>
+  </a>
+  {{end}}
+</div>
+
+{{if gt .TotalPages 1}}
+<nav class="pagination" aria-label="分页导航">
+  {{if gt .Query.Page 1}}
+  <a class="page-link" href="{{pageURL .Query (sub .Query.Page 1)}}">上一页</a>
+  {{end}}
+  {{range .PageNumbers}}
+    {{if eq . $.Query.Page}}
+    <span class="page-link active">{{.}}</span>
+    {{else}}
+    <a class="page-link" href="{{pageURL $.Query .}}">{{.}}</a>
+    {{end}}
+  {{end}}
+  {{if lt .Query.Page .TotalPages}}
+  <a class="page-link" href="{{pageURL .Query (add .Query.Page 1)}}">下一页</a>
+  {{end}}
+</nav>
+{{end}}
+
+{{else}}
+<div class="empty-box">
+  <p>暂无符合条件的影片数据。</p>
+  {{if hasAnyQuery .Query}}
+  <p><a class="btn btn-secondary" href="/">查看全部最新数据</a></p>
+  {{end}}
+</div>
+{{end}}
+{{end}}

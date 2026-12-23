@@ -1,0 +1,44 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{block "title" .}}BT 种子采集库{{end}}</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <span class="brand-badge">BT</span>
+        <span>种子资源库</span>
+      </a>
+      <form class="search-form" method="get" action="/">
+        <input class="search-input" type="search" name="q" value="{{.Query.Keyword}}" placeholder="搜索片名 / 又名 / 导演 / 主演 / IMDb / 剧情..." />
+        {{if .Query.Category}}<input type="hidden" name="category" value="{{.Query.Category}}" />{{end}}
+        {{if .Query.Region}}<input type="hidden" name="region" value="{{.Query.Region}}" />{{end}}
+        {{if gt .Query.Year 0}}<input type="hidden" name="year" value="{{.Query.Year}}" />{{end}}
+        {{if gt .Query.MinRating 0.0}}<input type="hidden" name="rating" value="{{.Query.MinRating}}" />{{end}}
+        {{if and .Query.Sort (ne .Query.Sort "updated")}}<input type="hidden" name="sort" value="{{.Query.Sort}}" />{{end}}
+        <button class="btn btn-primary" type="submit">搜索</button>
+        {{if hasAnyQuery .Query}}
+        <a class="btn btn-secondary" href="/">重置</a>
+        {{end}}
+      </form>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    {{block "content" .}}{{end}}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      种子资源库
+    </div>
+  </footer>
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
+{{end}}
