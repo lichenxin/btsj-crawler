@@ -162,7 +162,7 @@ btsj-crawler/
 镜像名：`lichenxin11/btsj-crawler:latest`（架构 `linux/amd64`），镜像内已内置 `data.db`，容器默认监听端口 **80**，拉取运行后即可访问。
 
 ```bash
-# 构建镜像（需在本目录存在 data.db，data.db 不提交到 Git）
+# 构建镜像（仓库中已包含 data.db.zip，Dockerfile 会在构建阶段解压为 /app/data.db）
 docker build --platform linux/amd64 -t lichenxin11/btsj-crawler:latest .
 
 # 推送到 Docker Hub

@@ -101,8 +101,8 @@ Dockerfile / docker-entrypoint.sh / .dockerignore
 
 ## Git 与 Docker 注意事项
 
-- 仓库不提交以下内容（见 `.gitignore`）：`data.db*`、`data.db.zip`、`/output/`、`/btsj-crawler*`、`/vendor/`、`.idea/`、`.DS_Store`、`*.log`。
-- **`Dockerfile` 需要构建上下文中的 `data.db`**：必须在本机仓库目录本体构建镜像（GitHub 仓库中无 `data.db`，不能直接用于 Actions 自动构建）。
+- 仓库不提交以下内容（见 `.gitignore`）：`data.db*`（但 `data.db.zip` 已单独提交，供镜像构建使用）、`/output/`、`/btsj-crawler*`、`/vendor/`、`.idea/`、`.DS_Store`、`*.log`。
+- **`Dockerfile` 从仓库内的 `data.db.zip` 解压生成 `/app/data.db`**（`.dockerignore` 通过 `!data.db.zip` 保留该文件），因此可直接由 cloady 等平台从 GitHub 仓库克隆后构建镜像；无需本地存在 `data.db`。构建阶段安装了 `unzip`，仅解压压缩包内的 `data.db`，不会把 `__MACOSX` 垃圾打进镜像。
 - 镜像固定 `linux/amd64`，容器默认监听 `0.0.0.0:80`；`docker-entrypoint.sh` 逻辑：`BTSJ_DB` 指定路径 > 挂载 `/data`（存在 `/data/data.db` 则用，空卷则从 `/app/data.db` 拷贝初始化）> 默认 `/app/data.db`。
 - 本机 Git 远程：`origin` 为 `git@github.com:lichenxin/btsj-crawler.git`，主分支 `main`。
 - 本机 Docker Hub 登录账号为 `lichenxin11`，镜像名 `lichenxin11/btsj-crawler:latest`；本机 Docker daemon 由 colima 提供（不可用时执行 `colima start`；`docker build` 如遇 buildx 缺失使用 `DOCKER_BUILDKIT=0`）。

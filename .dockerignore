@@ -3,6 +3,7 @@
 .DS_Store
 output/
 *.zip
+!data.db.zip
 btsj-crawler
 btsj-crawler-*
 *.db-wal
