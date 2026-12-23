@@ -5,7 +5,7 @@
 *.db
 *.db-wal
 *.db-shm
-*.db.zip
+/vendor/
 /output/
 
 # 系统与编辑器文件
