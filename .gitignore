@@ -1,5 +1,6 @@
 # 编译产物
 /btsj-crawler
+/btsj-crawler-*
 
 # 数据库与采集输出
 *.db

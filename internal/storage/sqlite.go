@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS movies (
     synopsis        TEXT,
     screenshots     TEXT NOT NULL DEFAULT '[]',
     torrent_count   INTEGER NOT NULL DEFAULT 0,
+    primary_hash    TEXT,
     crawled_at      TEXT NOT NULL,
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
@@ -81,9 +82,12 @@ CREATE TABLE IF NOT EXISTS torrents (
     updated_at      TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_torrents_movie_id  ON torrents(movie_id);
-CREATE INDEX IF NOT EXISTS idx_torrents_info_hash ON torrents(info_hash);
-CREATE INDEX IF NOT EXISTS idx_torrents_tag       ON torrents(tag);
+CREATE INDEX IF NOT EXISTS idx_torrents_movie_id        ON torrents(movie_id);
+CREATE INDEX IF NOT EXISTS idx_torrents_info_hash       ON torrents(info_hash);
+CREATE INDEX IF NOT EXISTS idx_torrents_info_hash_lower ON torrents(LOWER(info_hash)) WHERE info_hash IS NOT NULL AND info_hash <> '';
+CREATE INDEX IF NOT EXISTS idx_torrents_down_page_url   ON torrents(down_page_url) WHERE down_page_url IS NOT NULL AND down_page_url <> '';
+CREATE INDEX IF NOT EXISTS idx_torrents_magnet          ON torrents(magnet) WHERE magnet IS NOT NULL AND magnet <> '';
+CREATE INDEX IF NOT EXISTS idx_torrents_tag             ON torrents(tag);
 
 CREATE TABLE IF NOT EXISTS failed_pages (
     id              INTEGER PRIMARY KEY,
@@ -257,7 +261,7 @@ func OpenSQLite(dbPath string) (*SQLiteStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate sqlite schema: %w", err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 3;`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 4;`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("set user_version: %w", err)
 	}
@@ -274,6 +278,7 @@ func migrateSQLite(db *sql.DB) error {
 		return err
 	}
 	hasYear := false
+	hasPrimaryHash := false
 	for rows.Next() {
 		var cid int
 		var name, ctype string
@@ -286,6 +291,9 @@ func migrateSQLite(db *sql.DB) error {
 		}
 		if name == "year" {
 			hasYear = true
+		}
+		if name == "primary_hash" {
+			hasPrimaryHash = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -300,6 +308,28 @@ func migrateSQLite(db *sql.DB) error {
 		}
 	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);`); err != nil {
+		return err
+	}
+
+	if !hasPrimaryHash {
+		if _, err := db.Exec(`ALTER TABLE movies ADD COLUMN primary_hash TEXT;`); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_movies_primary_hash ON movies(primary_hash) WHERE primary_hash IS NOT NULL AND primary_hash <> '';`); err != nil {
+		return err
+	}
+
+	// 回填尚未计算 primary_hash 的历史记录
+	if _, err := db.Exec(`
+UPDATE movies
+SET primary_hash = (
+	SELECT LOWER(t.info_hash) FROM torrents t
+	WHERE t.movie_id = movies.id AND t.info_hash IS NOT NULL AND t.info_hash <> ''
+	ORDER BY t.id ASC LIMIT 1
+)
+WHERE primary_hash IS NULL OR primary_hash = '';
+`); err != nil {
 		return err
 	}
 
@@ -378,6 +408,17 @@ func migrateSQLite(db *sql.DB) error {
 	crRows.Close()
 	if !hasSkipped {
 		if _, err := db.Exec(`ALTER TABLE crawl_runs ADD COLUMN torrents_skipped INTEGER NOT NULL DEFAULT 0;`); err != nil {
+			return err
+		}
+	}
+
+	// 确保已有历史库上也会创建去重所需部分索引
+	for _, ddl := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_torrents_info_hash_lower ON torrents(LOWER(info_hash)) WHERE info_hash IS NOT NULL AND info_hash <> '';`,
+		`CREATE INDEX IF NOT EXISTS idx_torrents_down_page_url ON torrents(down_page_url) WHERE down_page_url IS NOT NULL AND down_page_url <> '';`,
+		`CREATE INDEX IF NOT EXISTS idx_torrents_magnet ON torrents(magnet) WHERE magnet IS NOT NULL AND magnet <> '';`,
+	} {
+		if _, err := db.Exec(ddl); err != nil {
 			return err
 		}
 	}
@@ -484,37 +525,32 @@ RETURNING id
 		return fmt.Errorf("upsert movie %s: %w", m.URL, err)
 	}
 
-	// 读取全库已有种子指纹映射 (key -> movie_id) 以及当前影片已有种子记录，实现增量合并与全局去重
+	// 仅加载当前影片的已有种子记录，其余跨影片指纹通过索引点查验证（避免每部影片全表扫描 torrents）
 	type existingRow struct {
 		id          int64
 		torrentFile string
 		torrentURL  string
 	}
-	globalKeyMovie := make(map[string]int64)
 	ownRowsByKey := make(map[string]existingRow)
 
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, movie_id, COALESCE(info_hash, ''), COALESCE(down_page_url, ''), COALESCE(magnet, ''), COALESCE(torrent_file, ''), COALESCE(torrent_url, '')
+SELECT id, COALESCE(info_hash, ''), COALESCE(down_page_url, ''), COALESCE(magnet, ''), COALESCE(torrent_file, ''), COALESCE(torrent_url, '')
 FROM torrents
-`)
+WHERE movie_id = ?
+`, movieID)
 	if err != nil {
 		return fmt.Errorf("query existing torrents: %w", err)
 	}
 	for rows.Next() {
-		var tid, mid int64
+		var tid int64
 		var ih, dp, mag, tf, tu string
-		if err := rows.Scan(&tid, &mid, &ih, &dp, &mag, &tf, &tu); err != nil {
+		if err := rows.Scan(&tid, &ih, &dp, &mag, &tf, &tu); err != nil {
 			rows.Close()
 			return err
 		}
 		keys := model.TorrentKeys(&model.TorrentItem{InfoHash: ih, DownPageURL: dp, Magnet: mag})
 		for _, k := range keys {
-			if _, exists := globalKeyMovie[k]; !exists {
-				globalKeyMovie[k] = mid
-			}
-			if mid == movieID {
-				ownRowsByKey[k] = existingRow{id: tid, torrentFile: tf, torrentURL: tu}
-			}
+			ownRowsByKey[k] = existingRow{id: tid, torrentFile: tf, torrentURL: tu}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -524,6 +560,56 @@ FROM torrents
 	rows.Close()
 
 	if len(m.Torrents) > 0 {
+		chkIHStmt, err := tx.PrepareContext(ctx, `SELECT 1 FROM torrents WHERE LOWER(info_hash) = ? AND movie_id != ? LIMIT 1`)
+		if err != nil {
+			return err
+		}
+		defer chkIHStmt.Close()
+
+		chkMagStmt, err := tx.PrepareContext(ctx, `SELECT 1 FROM torrents WHERE magnet = ? AND movie_id != ? LIMIT 1`)
+		if err != nil {
+			return err
+		}
+		defer chkMagStmt.Close()
+
+		chkDPStmt, err := tx.PrepareContext(ctx, `SELECT 1 FROM torrents WHERE down_page_url = ? AND movie_id != ? LIMIT 1`)
+		if err != nil {
+			return err
+		}
+		defer chkDPStmt.Close()
+
+		existsElsewhere := func(t *model.TorrentItem) (bool, error) {
+			var dummy int
+			if ih := strings.ToLower(strings.TrimSpace(t.InfoHash)); ih != "" {
+				err := chkIHStmt.QueryRowContext(ctx, ih, movieID).Scan(&dummy)
+				if err == nil {
+					return true, nil
+				}
+				if err != sql.ErrNoRows {
+					return false, err
+				}
+			}
+			if mag := strings.TrimSpace(t.Magnet); mag != "" {
+				err := chkMagStmt.QueryRowContext(ctx, mag, movieID).Scan(&dummy)
+				if err == nil {
+					return true, nil
+				}
+				if err != sql.ErrNoRows {
+					return false, err
+				}
+			}
+			if dp := strings.TrimSpace(t.DownPageURL); dp != "" {
+				err := chkDPStmt.QueryRowContext(ctx, dp, movieID).Scan(&dummy)
+				if err == nil {
+					return true, nil
+				}
+				if err != sql.ErrNoRows {
+					return false, err
+				}
+			}
+			return false, nil
+		}
+
 		insertStmt, err := tx.PrepareContext(ctx, `
 INSERT INTO torrents (
 	movie_id, tag, name, down_page_url, magnet, info_hash,
@@ -571,23 +657,23 @@ WHERE id = ?
 				continue
 			}
 
-			// 检查全库归属：若已存在于其他影片下，跳过不入库
-			skipGlobal := false
+			// 先看当前影片是否已有该种子；若没有再通过索引检查是否归属其他影片
 			var ownMatch *existingRow
 			for _, k := range keys {
-				if mid, exists := globalKeyMovie[k]; exists {
-					if mid != movieID {
-						skipGlobal = true
-						break
-					}
-					if row, ok := ownRowsByKey[k]; ok && ownMatch == nil {
-						rCopy := row
-						ownMatch = &rCopy
-					}
+				if row, ok := ownRowsByKey[k]; ok {
+					rCopy := row
+					ownMatch = &rCopy
+					break
 				}
 			}
-			if skipGlobal {
-				continue
+			if ownMatch == nil {
+				dupGlobal, err := existsElsewhere(&t)
+				if err != nil {
+					return fmt.Errorf("check global torrent dedup: %w", err)
+				}
+				if dupGlobal {
+					continue
+				}
 			}
 
 			for _, k := range keys {
@@ -644,9 +730,14 @@ WHERE id = ?
 		}
 	}
 
-	// 按实际留存行数刷新 torrent_count（保证跳过旧种子或跨影片去重后统计准确）
-	if _, err := tx.ExecContext(ctx, `UPDATE movies SET torrent_count = (SELECT COUNT(*) FROM torrents WHERE movie_id = ?) WHERE id = ?`, movieID, movieID); err != nil {
-		return fmt.Errorf("sync torrent_count: %w", err)
+	// 按实际留存行数同步 torrent_count 与 primary_hash
+	if _, err := tx.ExecContext(ctx, `
+UPDATE movies
+SET torrent_count = (SELECT COUNT(*) FROM torrents WHERE movie_id = ?),
+    primary_hash = (SELECT LOWER(info_hash) FROM torrents WHERE movie_id = ? AND info_hash IS NOT NULL AND info_hash <> '' ORDER BY id ASC LIMIT 1)
+WHERE id = ?
+`, movieID, movieID, movieID); err != nil {
+		return fmt.Errorf("sync torrent_count and primary_hash: %w", err)
 	}
 
 	// 若该 URL 之前在 failed_pages 队列，成功入库后自动清除
@@ -876,8 +967,8 @@ func (s *SQLiteStore) ListMovies(ctx context.Context, q MovieListQuery) ([]Movie
 		where = append(where, `m.douban_rating IS NOT NULL AND m.douban_rating >= ?`)
 		args = append(args, q.MinRating)
 	}
-	// 严格使用种子 info_hash 作为详情路由标识：仅展示拥有至少一个有效 info_hash 的影片
-	where = append(where, `EXISTS (SELECT 1 FROM torrents t WHERE t.movie_id = m.id AND t.info_hash IS NOT NULL AND t.info_hash <> '')`)
+	// 严格使用种子 info_hash 作为详情路由标识：通过冗余索引列 primary_hash 快速过滤
+	where = append(where, `m.primary_hash IS NOT NULL AND m.primary_hash <> ''`)
 
 	whereSQL := ""
 	if len(where) > 0 {
@@ -905,7 +996,7 @@ func (s *SQLiteStore) ListMovies(ctx context.Context, q MovieListQuery) ([]Movie
 SELECT
 	m.id,
 	COALESCE(m.post_id, ''),
-	COALESCE((SELECT LOWER(t.info_hash) FROM torrents t WHERE t.movie_id = m.id AND t.info_hash IS NOT NULL AND t.info_hash <> '' ORDER BY t.id ASC LIMIT 1), ''),
+	COALESCE(m.primary_hash, ''),
 	m.url,
 	m.title,
 	COALESCE(m.category, ''),

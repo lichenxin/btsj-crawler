@@ -188,4 +188,15 @@ func TestWebServer_IndexSearchDetailAndDownload(t *testing.T) {
 	if !strings.Contains(fbody, "清除筛选") {
 		t.Errorf("missing clear filter button")
 	}
+
+	// 7. 验证 Stats 缓存与 InvalidateMetaCache 生效
+	st0, _ := srv.getCachedMeta(context.Background())
+	if st0.Movies != 2 {
+		t.Fatalf("cached stats movies = %d, want 2", st0.Movies)
+	}
+	srv.InvalidateMetaCache()
+	st1, _ := srv.getCachedMeta(context.Background())
+	if st1.Movies != 2 {
+		t.Fatalf("reloaded stats movies = %d, want 2", st1.Movies)
+	}
 }

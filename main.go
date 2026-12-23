@@ -364,6 +364,9 @@ func runHTTPD(parentCtx context.Context, cfg crawlConfig, addr string) error {
 				log.Printf("触发每日 09:00 定时采集 (/new) [第 %d 次]...", cycle)
 			}
 			res := executeDiscoveryCycle(runCtx, cfg, modeNew, cycle, client, store, sqliteStore)
+			if res.ok > 0 {
+				webSrv.InvalidateMetaCache()
+			}
 			if res.err != nil && !errors.Is(res.err, context.Canceled) {
 				log.Printf("定时 /new 采集异常: %v", res.err)
 			}
@@ -658,13 +661,20 @@ func runSingleCycle(
 					continue
 				}
 
-				if err := store.WriteMovie(movie); err != nil {
-					recordFailure(u, fmt.Errorf("write jsonl: %w", err))
-					continue
-				}
 				if sqliteStore != nil {
 					if err := sqliteStore.SaveMovie(context.Background(), movie); err != nil {
 						recordFailure(u, fmt.Errorf("write sqlite: %w", err))
+						continue
+					}
+					// 已入库过（--refresh-latest 刷新场景）时不重复向 torrents.jsonl 追加整条大 JSON，防止文件膨胀
+					if _, alreadyInDB := seen[u]; !alreadyInDB {
+						if err := store.WriteMovie(movie); err != nil {
+							log.Printf("写入 JSONL 备份失败 (%s): %v", u, err)
+						}
+					}
+				} else {
+					if err := store.WriteMovie(movie); err != nil {
+						recordFailure(u, fmt.Errorf("write jsonl: %w", err))
 						continue
 					}
 				}
@@ -710,50 +720,18 @@ enqueueLoop:
 }
 
 func loadCombinedSeen(ctx context.Context, store *storage.Store, sqliteStore *storage.SQLiteStore) (map[string]struct{}, error) {
-	seen, err := store.LoadSeenURLs()
-	if err != nil {
-		return nil, err
-	}
 	if sqliteStore != nil {
-		dbSeen, err := sqliteStore.LoadSeenURLs(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for u := range dbSeen {
-			seen[u] = struct{}{}
-		}
+		// 主库为 SQLite：直接从索引查询 seen，避免每轮扫描不断增大的 torrents.jsonl
+		return sqliteStore.LoadSeenURLs(ctx)
 	}
-	return seen, nil
+	return store.LoadSeenURLs()
 }
 
 func loadCombinedFailed(ctx context.Context, store *storage.Store, sqliteStore *storage.SQLiteStore, seen map[string]struct{}) ([]string, error) {
-	dedup := make(map[string]struct{})
-	var out []string
-
 	if sqliteStore != nil {
-		dbFailed, err := sqliteStore.LoadFailedURLs(ctx, seen)
-		if err != nil {
-			return nil, err
-		}
-		for _, u := range dbFailed {
-			if _, ok := dedup[u]; !ok {
-				dedup[u] = struct{}{}
-				out = append(out, u)
-			}
-		}
+		return sqliteStore.LoadFailedURLs(ctx, seen)
 	}
-
-	jsonlFailed, err := store.LoadFailedURLs(seen)
-	if err != nil {
-		return nil, err
-	}
-	for _, u := range jsonlFailed {
-		if _, ok := dedup[u]; !ok {
-			dedup[u] = struct{}{}
-			out = append(out, u)
-		}
-	}
-	return out, nil
+	return store.LoadFailedURLs(seen)
 }
 
 func displayAddr(addr string) string {

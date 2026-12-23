@@ -157,6 +157,40 @@ btsj-crawler/
 - `crawl_runs`：每次采集运行的统计记录（发现数、新增/刷新数、成功/失败数、磁力数、跳过重复种子数）。
 - `v_torrent_downloads`：关联 `movies` 与 `torrents` 的便捷查询视图。
 
+## Docker 部署
+
+镜像名：`lichenxin/btsj-crawler:latest`（架构 `linux/amd64`），镜像内已内置 `data.db`，拉取运行后即可访问。
+
+```bash
+# 构建镜像（需在本目录存在 data.db，data.db 不提交到 Git）
+docker build --platform linux/amd64 -t lichenxin/btsj-crawler:latest .
+
+# 推送到 Docker Hub
+docker login
+docker push lichenxin/btsj-crawler:latest
+
+# 默认运行：使用镜像内置 data.db，立即可访问 http://127.0.0.1:8080/
+docker run -d --name btsj-crawler -p 8080:8080 lichenxin/btsj-crawler:latest
+curl http://127.0.0.1:8080/healthz
+
+# 挂载外部数据卷：存在 /data/data.db 时使用外部库，空卷则首次启动自动从内置库初始化
+docker run -d --name btsj-crawler -p 8080:8080 \
+  -v /path/to/btsj-data:/data \
+  lichenxin/btsj-crawler:latest
+
+# 也可通过环境变量覆盖数据库/输出目录/端口
+docker run -d --name btsj-crawler -p 8080:8080 \
+  -e BTSJ_DB=/data/data.db -e BTSJ_OUT=/data -e PORT=8080 \
+  -v /path/to/btsj-data:/data \
+  lichenxin/btsj-crawler:latest
+```
+
+说明：
+- 镜像内已设置 `TZ=Asia/Shanghai`，每日 `09:00` 定时采集按北京时间执行；
+- 容器启动会立即执行一次 `/new` 最近更新采集（需要出站访问 `www.btsj6.com`）；
+- 健康检查路径：`/healthz`；容器端口：`8080`；
+- 使用外部挂载卷时，`data.db` 的 SQLite WAL 文件、JSONL 与 `.torrent` 缓存都会持久化在 `/data` 下。
+
 ## 测试
 
 ```bash

@@ -44,12 +44,32 @@ type Server struct {
 
 	dlMu       sync.Mutex
 	downloader *crawler.TorrentDownloader
+	dlSem      chan struct{} // 限制同时进行的 DHT/缓存种子下载并发度
+
+	inflightMu sync.Mutex
+	inflight   map[int64]*inflightDownload // 同 torrentID 并发下载合并
+
+	metaMu       sync.RWMutex
+	metaCachedAt time.Time
+	cachedStats  storage.DBStats
+	cachedCats   []string
 
 	indexTmpl *template.Template
 	movieTmpl *template.Template
 	errorTmpl *template.Template
 	staticFS  http.Handler
 }
+
+type inflightDownload struct {
+	done chan struct{}
+	path string
+	err  error
+}
+
+const (
+	webMetaCacheTTL   = 15 * time.Second
+	maxConcurrentDLs  = 3
+)
 
 // 预置筛选选项
 var (
@@ -217,6 +237,8 @@ func NewServer(cfg Config) (*Server, error) {
 		httpClient: cfg.HTTPClient,
 		torrentDir: cfg.TorrentDir,
 		btTimeout:  cfg.BTTimeout,
+		dlSem:      make(chan struct{}, maxConcurrentDLs),
+		inflight:   make(map[int64]*inflightDownload),
 		indexTmpl:  indexTmpl,
 		movieTmpl:  movieTmpl,
 		errorTmpl:  errorTmpl,
@@ -304,14 +326,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, http.StatusInternalServerError, "查询失败", err.Error(), "", "/")
 		return
 	}
-	stats, err := s.store.Stats(ctx)
-	if err != nil {
-		log.Printf("[web] stats err: %v", err)
-	}
-	dbCats, err := s.store.ListCategories(ctx)
-	if err != nil {
-		log.Printf("[web] list categories err: %v", err)
-	}
+	stats, dbCats := s.getCachedMeta(ctx)
 
 	totalPages := (total + query.PageSize - 1) / query.PageSize
 	if totalPages == 0 {
@@ -341,6 +356,42 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if err := s.indexTmpl.ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("[web] render index err: %v", err)
 	}
+}
+
+func (s *Server) getCachedMeta(ctx context.Context) (storage.DBStats, []string) {
+	s.metaMu.RLock()
+	if !s.metaCachedAt.IsZero() && time.Since(s.metaCachedAt) < webMetaCacheTTL {
+		st, cats := s.cachedStats, s.cachedCats
+		s.metaMu.RUnlock()
+		return st, cats
+	}
+	s.metaMu.RUnlock()
+
+	s.metaMu.Lock()
+	defer s.metaMu.Unlock()
+	if !s.metaCachedAt.IsZero() && time.Since(s.metaCachedAt) < webMetaCacheTTL {
+		return s.cachedStats, s.cachedCats
+	}
+
+	st, err := s.store.Stats(ctx)
+	if err != nil {
+		log.Printf("[web] stats err: %v", err)
+	}
+	cats, err := s.store.ListCategories(ctx)
+	if err != nil {
+		log.Printf("[web] list categories err: %v", err)
+	}
+	s.cachedStats = st
+	s.cachedCats = cats
+	s.metaCachedAt = time.Now()
+	return st, cats
+}
+
+// InvalidateMetaCache 主动使统计与分类缓存失效，便于采集完成或下载完种子后立即反映最新数字。
+func (s *Server) InvalidateMetaCache() {
+	s.metaMu.Lock()
+	s.metaCachedAt = time.Time{}
+	s.metaMu.Unlock()
 }
 
 func normalizeSort(raw string) string {
@@ -454,34 +505,80 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. 没有本地文件时，若有磁力/InfoHash 则按需实时抓取生成
+	// 2. 没有本地文件时，若有磁力/InfoHash 则按需实时抓取生成（合并同 ID 并发请求并限制总并发数）
 	if rec.Torrent.Magnet == "" && rec.Torrent.InfoHash == "" {
 		s.renderError(w, http.StatusNotFound, "暂无可用种子", "该条目未解析出磁力链接或本地种子文件。", "", backURL)
 		return
 	}
 
-	dl, err := s.ensureDownloader()
+	savedPath, err := s.fetchTorrentWithCoalescing(r.Context(), torrentID, rec)
 	if err != nil {
-		s.renderError(w, http.StatusServiceUnavailable, "下载器不可用", err.Error(), rec.Torrent.Magnet, backURL)
+		status := http.StatusGatewayTimeout
+		msg := fmt.Sprintf("缓存镜像或 DHT 元数据拉取超时（%v），建议直接复制磁力链接使用迅雷/qBittorrent 下载。", err)
+		if errors.Is(err, errDownloaderUnavailable) {
+			status = http.StatusServiceUnavailable
+			msg = err.Error()
+		}
+		s.renderError(w, status, "种子实时生成失败", msg, rec.Torrent.Magnet, backURL)
 		return
 	}
+	s.InvalidateMetaCache()
+	s.serveTorrentFile(w, r, savedPath, crawler.BuildTorrentFilename(&rec.Movie, &rec.Torrent))
+}
 
-	dlCtx, cancel := context.WithTimeout(r.Context(), s.btTimeout+10*time.Second)
+var errDownloaderUnavailable = errors.New("downloader unavailable")
+
+func (s *Server) fetchTorrentWithCoalescing(ctx context.Context, torrentID int64, rec *storage.TorrentDownloadRecord) (string, error) {
+	s.inflightMu.Lock()
+	if in, ok := s.inflight[torrentID]; ok {
+		s.inflightMu.Unlock()
+		select {
+		case <-in.done:
+			return in.path, in.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	in := &inflightDownload{done: make(chan struct{})}
+	s.inflight[torrentID] = in
+	s.inflightMu.Unlock()
+
+	defer func() {
+		s.inflightMu.Lock()
+		delete(s.inflight, torrentID)
+		s.inflightMu.Unlock()
+		close(in.done)
+	}()
+
+	select {
+	case s.dlSem <- struct{}{}:
+		defer func() { <-s.dlSem }()
+	case <-ctx.Done():
+		in.err = ctx.Err()
+		return "", in.err
+	}
+
+	dl, err := s.ensureDownloader()
+	if err != nil {
+		in.err = fmt.Errorf("%w: %v", errDownloaderUnavailable, err)
+		return "", in.err
+	}
+
+	dlCtx, cancel := context.WithTimeout(ctx, s.btTimeout+10*time.Second)
 	defer cancel()
 
 	savedPath, srcURL, err := dl.DownloadTorrent(dlCtx, &rec.Movie, &rec.Torrent)
 	if err != nil {
 		_ = s.store.UpdateTorrentFile(context.Background(), torrentID, "", "", err.Error())
-		s.renderError(w, http.StatusGatewayTimeout, "种子实时生成失败",
-			fmt.Sprintf("缓存镜像或 DHT 元数据拉取超时（%v），建议直接复制磁力链接使用迅雷/qBittorrent 下载。", err),
-			rec.Torrent.Magnet, backURL)
-		return
+		in.err = err
+		return "", err
 	}
 
 	if err := s.store.UpdateTorrentFile(context.Background(), torrentID, srcURL, savedPath, ""); err != nil {
 		log.Printf("[web] update torrent file db err: %v", err)
 	}
-	s.serveTorrentFile(w, r, savedPath, crawler.BuildTorrentFilename(&rec.Movie, &rec.Torrent))
+	in.path = savedPath
+	return savedPath, nil
 }
 
 func (s *Server) serveTorrentFile(w http.ResponseWriter, r *http.Request, filePath, downloadName string) {

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -233,9 +234,9 @@ VALUES (1, '1080P', 'old.mp4', 'magnet:?xt=urn:btih:1111111111111111111111111111
 		t.Fatal(err)
 	}
 
-	// 验证旧数据 year 回填 + 地区别名（内地 -> 中国大陆）
+	// 回填尚未计算 year 的旧库并校验 primary_hash 自动回填与索引去重
 	items, total, err := st.ListMovies(ctx, MovieListQuery{Region: "内地", Year: 2019})
-	if err != nil || total != 1 || items[0].Title != "旧片内地" {
+	if err != nil || total != 1 || items[0].Title != "旧片内地" || items[0].PrimaryHash != "1111111111111111111111111111111111111111" {
 		t.Fatalf("region+year filter failed: total=%d items=%+v err=%v", total, items, err)
 	}
 
@@ -352,5 +353,46 @@ func TestSQLiteStore_TorrentDeduplicationAndMerge(t *testing.T) {
 	}
 	if _, ok := keys["dp:https://www.btsj6.com/down.php?101b"]; !ok {
 		t.Errorf("missing dp key for 101b")
+	}
+}
+
+func BenchmarkSQLiteStore_SaveMovie(b *testing.B) {
+	ctx := context.Background()
+	st, err := OpenSQLite(filepath.Join(b.TempDir(), "bench.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer st.Close()
+
+	// 先预置 1000 部历史电影，校验新增写入不随全表增大而出现 O(N^2) 退化
+	for i := 0; i < 1000; i++ {
+		h := fmt.Sprintf("%040x", i+1)
+		if err := st.SaveMovie(ctx, &model.Movie{
+			PostID: fmt.Sprintf("%d", i+1),
+			URL:    fmt.Sprintf("https://www.btsj6.com/subject/pre-%d.html", i+1),
+			Title:  fmt.Sprintf("Pre Movie %d", i+1),
+			Torrents: []model.TorrentItem{
+				{Tag: "1080P", Name: "pre.mp4", Magnet: "magnet:?xt=urn:btih:" + h, InfoHash: h},
+			},
+			CrawledAt: time.Now().UTC(),
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		h := fmt.Sprintf("%040x", 100000+i)
+		if err := st.SaveMovie(ctx, &model.Movie{
+			PostID: fmt.Sprintf("%d", 100000+i),
+			URL:    fmt.Sprintf("https://www.btsj6.com/subject/bench-%d.html", i),
+			Title:  fmt.Sprintf("Bench Movie %d", i),
+			Torrents: []model.TorrentItem{
+				{Tag: "1080P", Name: "bench.mp4", Magnet: "magnet:?xt=urn:btih:" + h, InfoHash: h},
+			},
+			CrawledAt: time.Now().UTC(),
+		}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

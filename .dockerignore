@@ -1,0 +1,11 @@
+.git
+.idea
+.DS_Store
+output/
+*.zip
+btsj-crawler
+btsj-crawler-*
+*.db-wal
+*.db-shm
+vendor/
+*.log
