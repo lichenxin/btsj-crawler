@@ -169,17 +169,18 @@ docker build --platform linux/amd64 -t lichenxin11/btsj-crawler:latest .
 docker login
 docker push lichenxin11/btsj-crawler:latest
 
-# 默认运行：使用镜像内置 data.db，立即可访问 http://127.0.0.1:8080/
-docker run -d --name btsj-crawler -p 8080:80 lichenxin11/btsj-crawler:latest
-curl http://127.0.0.1:8080/healthz
+# 默认运行：使用镜像内置 data.db，立即可访问 http://127.0.0.1:18080/
+# （宿主机 8080 被占用时可用任意空闲端口替换 18080，容器端口固定为 80）
+docker run -d --name btsj-crawler -p 18080:80 lichenxin11/btsj-crawler:latest
+curl http://127.0.0.1:18080/healthz
 
 # 挂载外部数据卷：存在 /data/data.db 时使用外部库，空卷则首次启动自动从内置库初始化
-docker run -d --name btsj-crawler -p 8080:80 \
+docker run -d --name btsj-crawler -p 18080:80 \
   -v /path/to/btsj-data:/data \
   lichenxin11/btsj-crawler:latest
 
 # 也可通过环境变量覆盖数据库/输出目录/端口（PORT 不传默认 80）
-docker run -d --name btsj-crawler -p 8080:8080 \
+docker run -d --name btsj-crawler -p 18080:8080 \
   -e BTSJ_DB=/data/data.db -e BTSJ_OUT=/data -e PORT=8080 \
   -v /path/to/btsj-data:/data \
   lichenxin11/btsj-crawler:latest
